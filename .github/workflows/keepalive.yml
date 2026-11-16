@@ -1,0 +1,49 @@
+# =====================================================================
+#  AUHOF BESTELL-APP  ·  Supabase Keepalive
+# ---------------------------------------------------------------------
+#  Ablage im Repo:  .github/workflows/keepalive.yml
+#
+#  - Ruft täglich die RPC-Funktion public.keepalive() auf, damit das
+#    Supabase-Projekt (Gratis-Tarif) nicht wegen Inaktivität pausiert.
+#  - Am 1. jedes Monats zusätzlich ein leerer Commit: GitHub deaktiviert
+#    geplante Workflows sonst nach 60 Tagen ohne Repo-Aktivität.
+#  - URL und Publishable Key sind dieselben wie in index.html (öffentlich).
+# =====================================================================
+
+name: Supabase Keepalive
+
+on:
+  schedule:
+    - cron: "17 5 * * *"   # täglich ca. 06:17 / 07:17 Zürich (UTC 05:17)
+  workflow_dispatch:        # manuell auslösbar (Tab "Actions")
+
+permissions:
+  contents: write
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Supabase anpingen
+        run: |
+          curl -fsS -X POST \
+            "https://rxbexbchygldbcohfovs.supabase.co/rest/v1/rpc/keepalive" \
+            -H "apikey: sb_publishable_X5lVMyp3A5Q3q7v54JRwTg_xcuGLpGx" \
+            -H "Content-Type: application/json" \
+            -d '{}'
+          echo
+          echo "Keepalive OK"
+
+      - name: Repo aktiv halten (am 1. des Monats)
+        if: github.event_name == 'schedule'
+        run: |
+          if [ "$(date -u +%d)" != "01" ]; then
+            echo "Heute nicht nötig."
+            exit 0
+          fi
+          git clone --depth 1 "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" repo
+          cd repo
+          git config user.name  "keepalive-bot"
+          git config user.email "keepalive-bot@users.noreply.github.com"
+          git commit --allow-empty -m "Keepalive: Repo aktiv halten"
+          git push
