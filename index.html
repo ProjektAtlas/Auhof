@@ -325,6 +325,17 @@ function abteilungName(id){
   return k ? k.name : "";
 }
 
+// ---- Sonderregel: Abteilung „Cosi" sieht die Gruppe „Im Lager" nicht ----
+//  Hängt an den Namen. Serverseitig zusätzlich in bestellung_anlegen /
+//  bestellung_aendern abgesichert.
+function normName(x){ return String(x||"").trim().toLowerCase(); }
+function istFuerMichGesperrt(a){
+  const k = state.konto;
+  if (!k || k.rolle!=="abteilung" || normName(k.name)!=="cosi") return false;
+  const g = a && a.gruppe_id ? state.gruppen.find(x=>x.id===a.gruppe_id) : null;
+  return !!g && normName(g.name)==="im lager";
+}
+
 // ---- Bestellschluss (tägliche Uhrzeit, Zeitzone Europe/Zurich) ----
 function hhmm(t){ return t ? String(t).slice(0,5) : ""; }      // "10:00:00" -> "10:00"
 function jetztZuerichHHMM(){
@@ -439,7 +450,7 @@ const SELECT_ABT_BESTELLUNG = `id,bestellnr,jahr,monat,laufnr,erstellt_am,fuer_t
 const SELECT_KUNDE_BESTELLUNG = `id,bestellnr,jahr,monat,laufnr,erstellt_am,storniert,storniert_am,storniert_von,
              gedruckt,gedruckt_am,gedruckt_von,
              vorname,nachname,email,telefon,bezahlart,bezahlt,modus,
-             rechnungsadresse,lieferadresse,liefertag,lieferzeit,freitext,
+             rechnungsadresse,lieferadresse,liefertag,lieferzeit,freitext,verkaeufer,
              abteilung_id,abhol_abteilung_id,
              abteilung:konten!kundenbestellungen_abteilung_id_fkey(name,kuerzel,sammelbestellung)`;
 
@@ -789,7 +800,7 @@ function starteAendern(b){
   const probleme = [];
   (b.positionen||[]).forEach(p=>{
     const art = p.artikel_id ? state.artikel.find(a=>a.id===p.artikel_id) : null;
-    if (art && art.aktiv) state.cart[p.artikel_id] = p.menge;
+    if (art && art.aktiv && !istFuerMichGesperrt(art)) state.cart[p.artikel_id] = p.menge;
     else probleme.push(p.artikel?.name || "(entfernter Artikel)");
   });
   state.editBestellung = b;
@@ -802,7 +813,7 @@ function starteAendern(b){
 //  Abteilung: Bestellen / Ändern
 // =====================================================================
 function renderBestellen(wrap, editB=null){
-  const aktive = state.artikel.filter(a=>a.aktiv);
+  const aktive = state.artikel.filter(a=>a.aktiv && !istFuerMichGesperrt(a));
   if (aktive.length===0){
     wrap.append(h("div",{class:"empty"},
       h("div",{class:"big",text:"Noch keine Artikel vorhanden."}),
@@ -824,7 +835,7 @@ function renderBestellen(wrap, editB=null){
       wrap.append(h("div",{class:"card",style:"margin-bottom:1rem;border-color:#D98E88;background:#FBE2E0"},
         h("div",{style:"color:#7A231D"},
           h("b",{text:"Hinweis: "}),
-          "Diese ursprünglich bestellten Artikel sind nicht mehr aktiv und wurden nicht übernommen: ",
+          "Diese ursprünglich bestellten Artikel sind nicht mehr verfügbar und wurden nicht übernommen: ",
           state.editProbleme.join(", "), ".")
       ));
     }
@@ -1629,8 +1640,9 @@ async function druckeTag(abtBestellungen, kundeBestellungen, eventBestellungen, 
 function kundeInfoPaare(b){
   const paare = [];
   paare.push(["Kunde", ((b.vorname||"")+" "+(b.nachname||"")).trim()]);
-  paare.push(["E-Mail", b.email||""]);
-  if (b.telefon) paare.push(["Telefon", b.telefon]);
+  if (b.email)      paare.push(["E-Mail", b.email]);
+  if (b.telefon)    paare.push(["Telefon", b.telefon]);
+  if (b.verkaeufer) paare.push(["Verkäufer", b.verkaeufer]);
   paare.push(["Bezahlart", b.bezahlart==="rechnung" ? "Auf Rechnung" : "Vor Ort"]);
   if (b.bezahlart==="vor_ort") paare.push(["Bezahlt", b.bezahlt ? "Ja" : "Nein"]);
   if (b.modus==="abholung"){
@@ -1855,11 +1867,12 @@ function renderKundeFormular(wrap, editB=null){
     rechnungsadresse: editB.rechnungsadresse||"", lieferadresse: editB.lieferadresse||"",
     liefertag: editB.liefertag ? String(editB.liefertag).slice(0,10) : "",
     lieferzeit: editB.lieferzeit ? hhmm(editB.lieferzeit) : "",
-    freitext: editB.freitext||"", bezahlt: !!editB.bezahlt
+    freitext: editB.freitext||"", bezahlt: !!editB.bezahlt,
+    verkaeufer: editB.verkaeufer||""
   } : {
     vorname:"", nachname:"", email:"", telefon:"", bezahlart:"vor_ort",
     modus:"abholung", abhol_abteilung_id:"", rechnungsadresse:"", lieferadresse:"",
-    liefertag:"", lieferzeit:"", freitext:"", bezahlt:false
+    liefertag:"", lieferzeit:"", freitext:"", bezahlt:false, verkaeufer:""
   };
 
   // Kopf im Ändern-Modus
@@ -1894,6 +1907,7 @@ function renderKundeFormular(wrap, editB=null){
   const nachnameI = h("input",{type:"text",value:f.nachname});
   const emailI    = h("input",{type:"email",value:f.email});
   const telefonI  = h("input",{type:"tel",value:f.telefon});
+  const verkaeuferI = h("input",{type:"text",value:f.verkaeufer,placeholder:"Wer nimmt die Bestellung auf?"});
 
   const bezahlSel = h("select",{},
     h("option",{value:"vor_ort",  ...(f.bezahlart==="vor_ort" ?{selected:"selected"}:{}), text:"Vor Ort"}),
@@ -1969,6 +1983,7 @@ function renderKundeFormular(wrap, editB=null){
     f.nachname         = nachnameI.value.trim();
     f.email            = emailI.value.trim();
     f.telefon          = telefonI.value.trim();
+    f.verkaeufer       = verkaeuferI.value.trim();
     f.bezahlart        = bezahlSel.value;
     f.modus            = modusSel.value;
     f.abhol_abteilung_id = abholSel.value;
@@ -1985,7 +2000,7 @@ function renderKundeFormular(wrap, editB=null){
     if (istNachBestellschluss(state.konto.bestellschluss_kunde))
       return toast("Bestellschluss überschritten – heute nicht mehr möglich.","err");
     if (!f.vorname || !f.nachname) return toast("Vor- und Nachname sind Pflicht.","err");
-    if (!f.email || f.email.indexOf("@") < 1) return toast("Eine gültige E-Mail-Adresse ist Pflicht.","err");
+    if (f.email && f.email.indexOf("@") < 1) return toast("Die E-Mail-Adresse ist ungültig.","err");
     if (!f.liefertag)
       return toast(f.modus==="abholung" ? "Abholdatum ist Pflicht." : "Lieferdatum ist Pflicht.","err");
     if (!f.lieferzeit)
@@ -2009,7 +2024,8 @@ function renderKundeFormular(wrap, editB=null){
       liefertag: f.liefertag,
       lieferzeit: f.lieferzeit,
       freitext: f.freitext,
-      bezahlt: (f.bezahlart==="vor_ort") ? f.bezahlt : false
+      bezahlt: (f.bezahlart==="vor_ort") ? f.bezahlt : false,
+      verkaeufer: f.verkaeufer
     };
 
     submitBtn.disabled = true; submitBtn.textContent = editB ? "Speichern…" : "Senden…";
@@ -2055,9 +2071,10 @@ function renderKundeFormular(wrap, editB=null){
         h("div",{}, h("label",{text:"Nachname"}), nachnameI)
       ),
       h("div",{class:"grid2",style:"margin-top:.7rem"},
-        h("div",{}, h("label",{text:"E-Mail"}), emailI),
+        h("div",{}, h("label",{text:"E-Mail (optional)"}), emailI),
         h("div",{}, h("label",{text:"Telefon (optional)"}), telefonI)
-      )
+      ),
+      h("div",{style:"margin-top:.7rem"}, h("label",{text:"Verkäufer (optional)"}), verkaeuferI)
     ),
     h("div",{class:"card"},
       h("h3",{text:"Abwicklung",style:"margin-bottom:.8rem"}),
